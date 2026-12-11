@@ -1,11 +1,15 @@
 # Copyright 2026
 # License AGPL-3.0 or later (https://www.gnu.org/licenses/agpl).
 
+from unittest.mock import patch
+
 from odoo.tests import TransactionCase, tagged
+
+from ..controllers.main import sitemap_membership_registration
 
 
 @tagged("post_install", "-at_install")
-class TestMembershipRegistrationMenu(TransactionCase):
+class TestMembershipRegistrationSettings(TransactionCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
@@ -15,8 +19,6 @@ class TestMembershipRegistrationMenu(TransactionCase):
                 "domain": "https://membership-registration-test.example.com",
             }
         )
-        cls.menu_model = cls.env["website.menu"]
-        cls.menu_url = "/membership-registration"
 
     def _create_settings(self, allow_registration):
         return self.env["res.config.settings"].create(
@@ -26,91 +28,46 @@ class TestMembershipRegistrationMenu(TransactionCase):
             }
         )
 
-    def _find_registration_menus(self, website=None):
-        website = website or self.website
-        return self.menu_model.search(
-            [
-                ("url", "=", self.menu_url),
-                ("website_id", "=", website.id),
-            ]
-        )
+    def test_allow_membership_registration_setting_updates_website(self):
+        self._create_settings(False).set_values()
+        self.assertFalse(self.website.allow_membership_registration)
 
-    def test_enable_registration_creates_menu(self):
-        """Enabling registration creates the website menu with correct values."""
-        settings = self._create_settings(True)
+        self._create_settings(True).set_values()
+        self.assertTrue(self.website.allow_membership_registration)
 
-        settings.set_values()
+    def test_sitemap_includes_registration_when_enabled(self):
+        self.website.allow_membership_registration = True
+        with patch.object(
+            type(self.env["website"]),
+            "get_current_website",
+            return_value=self.website,
+        ):
+            self.assertEqual(
+                list(sitemap_membership_registration(self.env, None, None)),
+                [{"loc": "/membership-registration"}],
+            )
+            self.assertEqual(
+                list(sitemap_membership_registration(self.env, None, "/MEM")),
+                [{"loc": "/membership-registration"}],
+            )
+            self.assertEqual(
+                list(sitemap_membership_registration(self.env, None, "/contact")),
+                [],
+            )
 
-        menu = self._find_registration_menus()
-        self.assertEqual(len(menu), 1)
-        self.assertEqual(menu.name, "Membership Registration")
-        self.assertEqual(menu.url, self.menu_url)
-        self.assertEqual(menu.parent_id, self.website.menu_id)
-        self.assertEqual(menu.sequence, 200)
-        self.assertEqual(menu.website_id, self.website)
-
-    def test_enable_registration_does_not_duplicate_menu(self):
-        """Saving enabled settings repeatedly must not duplicate the menu."""
-        settings = self._create_settings(True)
-
-        settings.set_values()
-        settings.set_values()
-
-        self.assertEqual(len(self._find_registration_menus()), 1)
-
-    def test_disable_registration_removes_existing_menu(self):
-        """Disabling registration removes its website menu."""
-        menu = self.menu_model.create(
-            {
-                "name": "Membership Registration",
-                "url": self.menu_url,
-                "parent_id": self.website.menu_id.id,
-                "sequence": 200,
-                "website_id": self.website.id,
-            }
-        )
-        settings = self._create_settings(False)
-
-        settings.set_values()
-
-        self.assertFalse(menu.exists())
-        self.assertFalse(self._find_registration_menus())
-
-    def test_disable_registration_without_menu(self):
-        """Disabling registration works when the menu does not exist."""
-        settings = self._create_settings(False)
-
-        settings.set_values()
-
-        self.assertFalse(self._find_registration_menus())
-
-    def test_registration_menu_is_website_specific(self):
-        """Disabling registration on one website preserves another website's menu."""
-        other_website = self.env["website"].create(
-            {
-                "name": "Other Membership Test Website",
-                "domain": "https://other-membership-test.example.com",
-            }
-        )
-        other_menu = self.menu_model.create(
-            {
-                "name": "Membership Registration",
-                "url": self.menu_url,
-                "parent_id": other_website.menu_id.id,
-                "sequence": 200,
-                "website_id": other_website.id,
-            }
-        )
-        settings = self._create_settings(False)
-
-        settings.set_values()
-
-        self.assertFalse(self._find_registration_menus())
-        self.assertTrue(other_menu.exists())
-        self.assertEqual(other_menu.website_id, other_website)
+    def test_sitemap_excludes_registration_when_disabled(self):
+        self.website.allow_membership_registration = False
+        with patch.object(
+            type(self.env["website"]),
+            "get_current_website",
+            return_value=self.website,
+        ):
+            self.assertEqual(
+                list(sitemap_membership_registration(self.env, None, None)),
+                [],
+            )
 
     def test_registration_link_is_present_in_settings_view(self):
-        """The settings view contains the membership registration link."""
         view = self.env.ref(
             "website_membership_registration.res_config_settings_view_form"
         )

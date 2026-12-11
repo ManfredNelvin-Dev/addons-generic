@@ -8,6 +8,13 @@ from odoo.exceptions import ValidationError
 from odoo.http import request
 
 
+def sitemap_membership_registration(env, rule, qs):
+    if not qs or qs.lower() in "/membership-registration":
+        website = env["website"].get_current_website()
+        if website.allow_membership_registration:
+            yield {"loc": "/membership-registration"}
+
+
 class MembershipRegistrationController(http.Controller):
     def _validate_membership_email(self, email):
         email_valid = True if re.match(r"[^@]+@[^@]+\.[^@]+", email) else False
@@ -497,7 +504,7 @@ class MembershipRegistrationController(http.Controller):
         methods=["GET"],
         auth="public",
         website=True,
-        sitemap=False,
+        sitemap=sitemap_membership_registration,
     )
     def membership_registration_form(self, product_id=None):
         if not request.website.allow_membership_registration:
